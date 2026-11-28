@@ -36,6 +36,8 @@
 #   আইকন: অ্যাপের কোথাও ইমোজি নেই — সব ইমোজি নিজস্ব রঙিন আইকনে বদলে যায় (jicons.js)।
 #   জোনাকি: কথোপকথন-মোডে জোনাকিদের নিজেদের কথা বন্ধ, উত্তরে "পড়ে শোনান" স্পিকার-বাটন, মিষ্টি মানুষি কণ্ঠ।
 #
+# ■ টুলস: Node, Java ২১ ও Android SDK রানারে আগে থেকেই আছে — আলাদা setup-অ্যাকশন লাগে না (deprecated সতর্কতাও এড়ানো যায়)।
+#
 # ■ সাইনিং: রিপোজিটরি Secrets-এ KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD দিলে সেটি ব্যবহার হয়;
 #   না দিলে জিপের keystore/jonaki-release.jks (না থাকলে নতুন তৈরি — তখন আগের ইনস্টল-করা অ্যাপ আপডেট না-ও হতে পারে)।
 #
@@ -198,28 +200,20 @@ jobs:
           PY
 
       # ───────────── ২) টুলস ─────────────
-      - name: Node.js ২২
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Java ২১
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Gradle ক্যাশ
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.zip', '.github/workflows/*.yml') }}
-          restore-keys: gradle-${{ runner.os }}-
+      - name: টুলস প্রস্তুত (রানারে আগে থেকেই থাকা Node, Java ২১, Android SDK)
+        run: |
+          JH="${JAVA_HOME_21_X64:-$JAVA_HOME}"
+          echo "JAVA_HOME=$JH" >> "$GITHUB_ENV"
+          echo "$JH/bin" >> "$GITHUB_PATH"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          # লাইসেন্স গ্রহণ (Gradle নিজে দরকারি SDK অংশ নামাতে পারে)
+          ( yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 ) || true
+          echo "— সংস্করণ —"; "$JH/bin/java" -version 2>&1 | head -n 1; node -v; npm -v
+          echo "Android SDK: $SDK"; ls "$SDK/platforms" 2>/dev/null | tr '\n' ' '; echo
+          NM=$(node -v | sed 's/v\([0-9]*\).*/\1/')
+          if [ "$NM" -lt 20 ]; then echo "::warning::Node $NM পুরোনো — Capacitor ৭-এর জন্য Node ২০+ দরকার"; fi
 
       # ───────────── ৩) ফিচার স্ক্যান, নতুন প্যাডের উইজেট নিজে বানানো, আইকন ─────────────
       - name: ছবি-টুল (Pillow) ইনস্টল
@@ -238,8 +232,8 @@ jobs:
         run: |
           node scripts/inventory.mjs --out features.json
           mkdir -p prev
-          PREV_TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || true)
-          if [ -n "$PREV_TAG" ]; then gh release download "$PREV_TAG" -p features.json -D prev --clobber 2>/dev/null || true; fi
+          PREV_TAG=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName' 2>/dev/null || true)
+          if [ -n "$PREV_TAG" ]; then gh release download "$PREV_TAG" -R "$GITHUB_REPOSITORY" -p features.json -D prev --clobber 2>/dev/null || true; fi
           python3 - <<'PY'
           import json, os
           cur = json.load(open("features.json", encoding="utf-8"))
@@ -298,8 +292,19 @@ jobs:
       - name: APK বিল্ড (release, সাইন করা)
         working-directory: calcu-app/android
         run: |
+          set -o pipefail
           chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$GITHUB_WORKSPACE/gradle.log"
+
+      - name: ব্যর্থ হলে মূল ত্রুটি Summary-তে দেখানো
+        if: failure()
+        working-directory: .
+        run: |
+          if [ -f gradle.log ]; then
+            { echo '## ❌ বিল্ড ব্যর্থ — মূল ত্রুটি'; echo '```';
+              grep -E "^[0-9T:.Z-]* *e: |error:|What went wrong|Execution failed|Unresolved reference|AAPT|Manifest merger|Could not resolve" gradle.log | sed -E 's#file:///home/runner/work/[^/]*/[^/]*/##' | cut -c1-300 | head -40
+              echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # ───────────── ৬) যাচাই: সব উইজেট/অনুমতি/সার্ভিস সত্যিই APK-তে ঢুকেছে কিনা ─────────────
       - name: মার্জ-করা ম্যানিফেস্টে উইজেট, অনুমতি ও সার্ভিস যাচাই
@@ -332,6 +337,7 @@ jobs:
           PY
 
       - name: APK আপলোড (Actions → Artifacts)
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: CalcuFlow-APK
@@ -341,11 +347,7 @@ jobs:
           retention-days: 90
 
       - name: GitHub Release তৈরি (Releases পেজ থেকে সরাসরি ডাউনলোড)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: ক্যালকু-ফ্লো ${{ env.VERSION_NAME }}
-          body_path: calcu-app/release-body.md
-          files: |
-            calcu-app/dist/*.apk
-            calcu-app/dist/features.json
+        continue-on-error: true
+        run: |
+          gh release create "build-${{ github.run_number }}" dist/*.apk dist/features.json \
+            -R "$GITHUB_REPOSITORY" --title "ক্যালকু-ফ্লো ${VERSION_NAME}" --notes-file release-body.md

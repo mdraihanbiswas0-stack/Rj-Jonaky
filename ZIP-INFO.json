@@ -1,0 +1,7 @@
+{
+  "mode": "full",
+  "name": "ক্যালকু-ফ্লো (জোনাকি) — সম্পূর্ণ প্রজেক্ট",
+  "zipVersion": 68,
+  "projectFolder": "project",
+  "notes": "এই জিপ একটি সম্পূর্ণ প্রজেক্ট (mode: full)। GitHub Actions (build-apk.yml) এটি নিজে খুলে সাজিয়ে APK বানায়। নতুন ওমনি-ফাইন্ডার (Samsung-Finder ধাঁচের সার্চ + ব্রাউজার) প্রধান; পুরোনো Compose সার্চ-স্ক্রিন বাদ। শুধু কিছু ফাইল বদলাতে চাইলে নতুন জিপে mode: patch দিন; বাদ দিতে .remove-files রাখুন।"
+}
