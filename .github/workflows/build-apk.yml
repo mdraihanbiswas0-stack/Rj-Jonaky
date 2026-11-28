@@ -1,0 +1,103 @@
+name: Auto Unzip & Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip uploaded ZIP archive
+        run: |
+          rm -rf _unzipped
+          mkdir -p _unzipped
+          ZIP_FILE=$(ls -1 *.zip 2>/dev/null | head -n 1)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Error: No .zip file found in repository root."
+            exit 1
+          fi
+          echo "Unzipping: $ZIP_FILE"
+          unzip -q -o "$ZIP_FILE" -d _unzipped
+          ls -la _unzipped
+
+      - name: Place files into expected locations
+        run: |
+          if [ -d "_unzipped/project" ]; then
+            rm -rf project
+            mv _unzipped/project ./project
+          fi
+
+          if [ -f "_unzipped/build-apk.yml" ]; then
+            cp -f _unzipped/build-apk.yml ./zip-build-apk.yml
+          fi
+
+          if [ -f "_unzipped/README-নির্দেশনা.md" ]; then
+            cp -f _unzipped/README-নির্দেশনা.md ./README-নির্দেশনা.md
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java (JDK 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Run scripts and build APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd project
+
+          if [ -f "package.json" ]; then
+            npm install
+          fi
+
+          if [ -f "scripts/check-www.mjs" ]; then
+            node scripts/check-www.mjs
+          fi
+
+          if [ -f "scripts/patch-android.mjs" ]; then
+            node scripts/patch-android.mjs
+          fi
+
+          if [ -f "scripts/autowire-pads.mjs" ]; then
+            node scripts/autowire-pads.mjs
+          fi
+
+          if [ -f "scripts/verify-build.mjs" ]; then
+            node scripts/verify-build.mjs
+          fi
+
+          if [ -d "android" ] && [ -f "android/gradlew" ]; then
+            cd android
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          elif [ -f "gradlew" ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug
+          else
+            echo "Note: Gradle project not generated yet or has custom path. Check zip-build-apk.yml or README-নির্দেশনা.md."
+          fi
+
+      - name: Upload APK artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: calcu-flow-apk
+          path: "**/*.apk"
+          if-no-files-found: ignore
